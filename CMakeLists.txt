@@ -72,20 +72,24 @@ else()
     target_link_options(EuphonyBroker PRIVATE "/MANIFESTINPUT:${utf8_manifest}")
     set_property(TARGET EuphonyBroker APPEND PROPERTY LINK_DEPENDS "${utf8_manifest}")
 
-    add_executable(EuphonySettings WIN32 src/settings/main.cpp src/euphony.rc)
+    add_executable(EuphonySettings WIN32 src/settings/main.cpp src/settings/model_download.cpp src/euphony.rc)
     target_include_directories(EuphonySettings PRIVATE img)
     set_property(TARGET EuphonySettings APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/settings/settings.html")
     target_include_directories(EuphonySettings PRIVATE "${WEBVIEW2_SDK_DIR}/build/native/include")
-    target_link_libraries(EuphonySettings PRIVATE euphony_common gdi32 uuid comctl32 dwmapi gdiplus)
+    target_link_libraries(EuphonySettings PRIVATE euphony_common gdi32 uuid comctl32 dwmapi gdiplus winhttp bcrypt)
     add_custom_command(TARGET EuphonySettings POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/src/settings/settings.html" "$<TARGET_FILE_DIR:EuphonySettings>/settings.html"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WEBVIEW2_SDK_DIR}/build/native/x64/WebView2Loader.dll"
-        "$<TARGET_FILE_DIR:EuphonySettings>/WebView2Loader.dll")
+        "$<TARGET_FILE_DIR:EuphonySettings>/WebView2Loader.dll"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:EuphonySettings>/data"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.json"
+        "$<TARGET_FILE_DIR:EuphonySettings>/data/dependencies.json")
     add_custom_command(TARGET EuphonyBroker POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:phono::core>" "$<TARGET_FILE_DIR:EuphonyBroker>/phono_core.dll")
     add_custom_command(TARGET EuphonyBroker POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:EuphonyBroker>/data" COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/data/libime.tsv" "$<TARGET_FILE_DIR:EuphonyBroker>/data/libime.tsv"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.json" "$<TARGET_FILE_DIR:EuphonyBroker>/data/dependencies.json"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/data/english.tsv" "$<TARGET_FILE_DIR:EuphonyBroker>/data/english.tsv")
     add_custom_command(TARGET EuphonyBroker POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/data/zh_CN.lm" "$<TARGET_FILE_DIR:EuphonyBroker>/data/zh_CN.lm")
@@ -96,7 +100,7 @@ else()
     install(DIRECTORY "${PHONO_CORE_SDK_DIR}/share/licenses/phono-core/" DESTINATION licenses/phono-core)
     install(FILES "${PHONO_CORE_SDK_DIR}/share/phono-core/VERSION" DESTINATION licenses/phono-core)
     install(FILES "${PHONO_CORE_SDK_DIR}/share/phono-core/build-info.json" DESTINATION licenses/phono-core OPTIONAL)
-    install(FILES data/libime.tsv data/english.tsv data/zh_CN.lm DESTINATION data)
+    install(FILES data/libime.tsv data/english.tsv data/zh_CN.lm dependencies.json DESTINATION data)
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.deps/vcpkg-installed/x64-windows-static/share/" DESTINATION licenses/vcpkg
         FILES_MATCHING PATTERN copyright)
     install(FILES data/README.md DESTINATION data)

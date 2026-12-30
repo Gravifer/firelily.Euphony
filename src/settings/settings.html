@@ -273,6 +273,8 @@
               <label for="model-directory">模型目录</label>
               <div class="path-input"><input id="model-directory" data-key="model_directory" type="text" placeholder="选择解压后的模型目录" spellcheck="false" autocomplete="off"><button type="button" class="button small" data-pick="model_directory">选择目录</button></div>
               <p class="hint">选择含 manifest.json 的 phono-core 0.2 模型目录。旧版模型需要重新下载。</p>
+              <button type="button" class="button small" id="model-download">下载推荐模型</button>
+              <p id="model-download-status" class="status-detail" role="status">默认先尝试 Hugging Face，失败后切换到 ModelScope。已有路径和手动配置不会被替换。</p>
               <button type="button" class="button small" id="reload-model">重新加载已保存的模型与词典</button>
             </div>
             <div class="path-field">
@@ -378,7 +380,7 @@
     const controls = [...document.querySelectorAll('[data-key]')];
     const pending = new Map();
     const native = window.chrome && window.chrome.webview;
-    let serial = 0, saved = null, busy = false, dirty = false, factoryDefaults = null;
+    let serial = 0, saved = null, busy = false, dirty = false, downloadInProgress = false, factoryDefaults = null;
     const defaults = {
       model_directory:'', dictionary_path:'', language_model_path:'data/zh_CN.lm', input_mode:'pinyin',
       theme:'system', background_color:'#FAFBFF', dark_background_color:'#282828', dark_model_candidate_color:'#204532', dark_user_candidate_color:'#442D50', show_preedit:false, shuangpin_scheme:'xiaohe', page_size:5, candidate_layout:'vertical', model_candidate_color:'#DFF2E5', user_candidate_color:'#FBE4EC', model_enabled:true, use_surrounding:true,
@@ -440,6 +442,7 @@
     function setBusy(value) {
       busy = value;
       $('reload-model').disabled = busy || dirty || !saved?.model_enabled || !saved?.model_directory;
+      $('model-download').disabled = busy || dirty || !saved;
       $('fields').disabled = busy || !saved;
       $('refresh').disabled = busy;
       $('save').disabled = busy || !saved || !dirty;
@@ -536,6 +539,7 @@
       dirty = JSON.stringify(collect()) !== JSON.stringify(saved);
       setState(dirty ? '有尚未保存的更改' : '所有更改已保存', dirty ? 'dirty' : '');
       $('reload-model').disabled = dirty || !saved.model_enabled || !saved.model_directory;
+      $('model-download').disabled = dirty || !saved;
       $('save').disabled = !dirty;
       $('revert').disabled = !dirty;
       updateScheme();
@@ -543,14 +547,19 @@
     function request(op, extra = {}) {
       if (!native) return Promise.reject(new Error('此页面需要在 Euphony 设置窗口中打开。'));
       const id = ++serial;
+      const timeoutMs = op === 'download_models' ? 30 * 60 * 1000 : 30000;
       return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
           pending.delete(id);
           reject(new Error('输入服务响应超时。请稍后重新载入；正在进行的资源加载可能仍会完成。'));
-        }, 30000);
+        }, timeoutMs);
         pending.set(id, {resolve, reject, timeout});
         native.postMessage({id, op, ...extra});
       });
+    }
+    function setDownloadStatus(text, style = '') {
+      $('model-download-status').textContent = text;
+      $('model-download-status').className = 'status-detail' + (style ? ' ' + style : '');
     }
     let statusTimer;
     function showStatus(config, status = {}) {
@@ -665,6 +674,40 @@
       finally { button.disabled = false; }
     }));
     $('settings').addEventListener('submit', event => { event.preventDefault(); save(); });
+    $('model-download').addEventListener('click', async () => {
+      if (dirty || busy || !saved) return;
+      const hadModelPath = Boolean(String(saved.model_directory || '').trim());
+      const hadDictionaries = Array.isArray(saved.engine?.dictionaries) && saved.engine.dictionaries.length > 0;
+      setBusy(true);
+      downloadInProgress = true;
+      clearError();
+      setDownloadStatus('正在准备推荐模型…');
+      try {
+        const result = await request('download_models');
+        if (!result.ok) throw new Error(result.error || '无法下载推荐模型。');
+        const sources = [result.model_source, result.dictionary_source].filter(Boolean);
+        const completion = result.reused ? '已找到并校验推荐模型' : '已下载推荐模型';
+        if (!hadModelPath) {
+          const config = clone(saved);
+          config.model_directory = result.model_directory;
+          config.engine = config.engine || {};
+          if (!hadDictionaries) config.engine.dictionaries = [result.dictionary_directory];
+          const configured = await request('set_config', {config, reload_model:true});
+          if (!configured.ok) throw new Error(configured.error || '模型已下载，但无法写入配置。');
+          saved = clone(configured.config || config);
+          loadForm(saved);
+          showStatus(saved, configured.status || {});
+          setDownloadStatus(`${completion}并启用${sources.length ? `（${[...new Set(sources)].join('、')}）` : ''}。`, 'saved');
+          setState('推荐模型已下载并启用', 'saved');
+        } else {
+          setDownloadStatus(`${completion}${sources.length ? `（${[...new Set(sources)].join('、')}）` : ''}。当前模型路径和词典配置保持不变。`, 'saved');
+          setState('推荐模型已下载，当前配置保持不变', 'saved');
+        }
+      } catch (error) {
+        setDownloadStatus('下载未完成。');
+        showError('无法下载推荐模型', error.message);
+      } finally { downloadInProgress = false; setBusy(false); }
+    });
     $('reload-model').addEventListener('click', async () => {
       if (dirty || busy || !saved) return;
       setBusy(true);
@@ -709,6 +752,19 @@
       const message = event.data;
       if (!message || typeof message !== 'object') return;
       if (message.op === 'error') { showError('设置请求出错', message.result && message.result.error); return; }
+      if (message.op === 'download_progress') {
+        if (!downloadInProgress) return;
+        const progress = message.result || {};
+        if (progress.phase === 'starting') setDownloadStatus('正在准备推荐模型…');
+        else if (progress.phase === 'download') {
+          const total = Number(progress.total), received = Number(progress.received);
+          const packageName = progress.package === 'base' ? '召回词典' : '神经模型';
+          const source = progress.source ? ` · ${progress.source}` : '';
+          setDownloadStatus(total > 0 ? `正在下载${packageName}${source} · ${Math.floor(received / total * 100)}%` : `正在下载${packageName}${source}…`);
+        } else if (progress.phase === 'extracting') setDownloadStatus('正在解压并校验推荐模型…');
+        else if (progress.phase === 'completed') setDownloadStatus('下载完成，正在应用配置…');
+        return;
+      }
       const waiting = pending.get(message.id);
       if (!waiting) return;
       clearTimeout(waiting.timeout); pending.delete(message.id); waiting.resolve(message.result || {ok:false, error:'输入服务响应无效。'});

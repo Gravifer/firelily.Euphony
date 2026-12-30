@@ -10,9 +10,9 @@ Euphony is a Chinese input method for Windows 10 (1903+) and Windows 11, support
 
 Download `Euphony-<version>-windows-x64-setup.exe` from [GitHub Releases](https://github.com/phono-project/Euphony/releases) and run the wizard. It supports Windows 10 (1903+) and Windows 11 x64, registers the input method for x64 and x86 applications, and adds Start menu settings and Windows Installed apps uninstall entries. Installation and removal do not invoke PowerShell.
 
-安装需要管理员权限，请使用准备使用输入法的同一 Windows 账户批准提权。安装前保存输入内容，退出旧设置窗口及托盘中的 Euphony。安装后按提示重启；未提示重启时，注销再登录。按 `Win+Space` 选择 Euphony，从开始菜单打开 **Euphony Settings**。设置需要下方链接的 WebView2 Runtime，整句候选的模型需单独下载。
+安装需要管理员权限，请使用准备使用输入法的同一 Windows 账户批准提权。安装前保存输入内容，退出旧设置窗口及托盘中的 Euphony。安装后按提示重启；未提示重启时，注销再登录。按 `Win+Space` 选择 Euphony，从开始菜单打开 **Euphony Settings**。设置需要下方链接的 WebView2 Runtime。整句候选的模型可以在设置页点击「下载推荐模型」获取，也可以继续按下方说明手动下载和配置。
 
-Administrator privileges are required; approve elevation under the Windows account that will use Euphony. Save any composition and exit the old settings window and Euphony tray first. Restart if prompted; otherwise sign out and back in. Select Euphony with `Win+Space` and open **Euphony Settings** from Start. Settings require the WebView2 Runtime linked below; download the sentence model separately.
+Administrator privileges are required; approve elevation under the Windows account that will use Euphony. Save any composition and exit the old settings window and Euphony tray first. Restart if prompted; otherwise sign out and back in. Select Euphony with `Win+Space` and open **Euphony Settings** from Start. Settings require the WebView2 Runtime linked below. Use “下载推荐模型” in Settings for a guided download, or keep using the manual setup below.
 
 更新时直接运行新版本安装包，沿用原目录。卸载时先退出设置和托盘程序，在 Windows「已安装的应用」中卸载 Euphony，然后重启以释放应用载入的 TSF DLL。配置、学习数据和单独下载的模型保留。
 
@@ -54,16 +54,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\manage.ps1 Settings
 
 ## 模型配置 / Model setup
 
-从 [ModelScope](https://modelscope.cn/models/afirelily/Phono-P2C) 或 [Hugging Face](https://huggingface.co/afirelily/Phono-P2C) 下载以下两个包，使用支持 ZIP/Zstandard 的工具分别解压到独立目录。旧版 v2.2 模型仍需使用旧版 Euphony。
+从 [ModelScope](https://modelscope.cn/models/afirelily/Phono-P2C) 或 [Hugging Face](https://huggingface.co/afirelily/Phono-P2C) 下载以下两个包，使用支持 ZIP/Zstandard 的工具分别解压到独立目录。Windows 自带的 `tar.exe` 可以解压当前包。旧版 v2.2 模型仍需使用旧版 Euphony。
 
-Download the two archives from either mirror and extract them to separate directories using a ZIP/Zstandard-capable tool. Keep the previous Euphony release for v2.2 models.
+Download the two archives from either mirror and extract them to separate directories using a ZIP/Zstandard-capable tool. Windows `tar.exe` can extract the current packages. Keep the previous Euphony release for v2.2 models.
 
 - 模型 / Model — `models/phono-model-beta01-rvq96-3.zip`
 - 基础词典 / Base dictionary — `dictionaries/phono-dict-base-v3-3.zip`
 
 在设置中选择「模型目录」，将基础词典添加到「模型召回词典」，启用模型并保存。两个目录的根部都应有 `manifest.json`。可按行添加、调整或移除兼容词典，留空关闭静态召回。束宽默认为 3，可调范围为 1–256。加载失败时仍可使用传统候选。原地更新文件后可点击「重新加载已保存的模型与词典」。模型和召回词典独立于安装包，升级保留用户设置和学习记录。
 
+首次配置时也可以点击「下载推荐模型」。设置页会先尝试固定清单中的 Hugging Face 地址，连接或响应失败时再尝试维护者配置的 ModelScope 地址。两个包会下载到 `%LOCALAPPDATA%\Euphony\models\<revision>`，下载后校验 SHA-256、解压并检查 `manifest.json`，然后在没有已有模型路径时写入模型目录和召回词典目录。已有模型路径、召回词典列表、模型启用开关以及手动选择的文件都不会被自动替换。下载失败不会改变现有配置，仍可按本节手动配置。
+
 Choose the model folder under “模型目录”, add the base dictionary under “模型召回词典”, enable the model and save. Each folder must directly contain `manifest.json`. List compatible dictionaries in order, one per line, or clear the list to disable static retrieval. Beam size defaults to 3 and accepts 1–256. Traditional candidates remain available on load failure. Use “重新加载已保存的模型与词典” after replacing files in place. Packages are installed separately. Upgrades preserve preferences and learning records.
+
+For first-time setup, click “下载推荐模型” in Settings. The page tries the pinned Hugging Face URL first and falls back to the maintainer-configured ModelScope URL when the connection or response fails. Both archives are stored under `%LOCALAPPDATA%\Euphony\models\<revision>`, checked by SHA-256, extracted, and checked for `manifest.json`. If no model path exists yet, Settings writes the downloaded model and dictionary directories. Existing model paths, dictionary lists, the model-enabled switch, and manually selected files are left unchanged. A failed download leaves the current configuration untouched, so the manual flow above remains available.
 
 ## 使用 / Usage
 
