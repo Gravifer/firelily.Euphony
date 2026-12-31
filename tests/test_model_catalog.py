@@ -1,9 +1,18 @@
+import hashlib
+import io
 import json
 from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
+from urllib.error import URLError
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
+    import download_models
 
 
 class ModelCatalogTests(unittest.TestCase):
@@ -14,13 +23,9 @@ class ModelCatalogTests(unittest.TestCase):
     def test_sources_are_pinned_and_ordered(self):
         sources = self.lock["download_sources"]
         self.assertEqual([source["id"] for source in sources], ["huggingface", "modelscope"])
-        self.assertEqual(sources[0]["base_url"], "https://huggingface.co/{repository}/resolve/{revision}")
-        self.assertEqual(sources[1]["base_url"], "https://modelscope.cn/models/{repository}/resolve/{revision}")
-        for source in sources:
-            self.assertNotIn("main", source["base_url"])
-            self.assertNotIn("latest", source["base_url"])
-            self.assertIn("{repository}", source["base_url"])
-            self.assertIn("{revision}", source["base_url"])
+        self.assertRegex(self.lock["revision"], r"^[0-9a-f]{40}$")
+        self.assertRegex(sources[1]["revision"], r"^[0-9a-f]{40}$")
+        self.assertNotEqual(sources[1]["revision"], self.lock["revision"])
 
     def test_packages_have_complete_integrity_metadata(self):
         self.assertEqual(set(self.lock["packages"]), {"model", "base"})
@@ -29,12 +34,30 @@ class ModelCatalogTests(unittest.TestCase):
             self.assertRegex(package["sha256"], r"^[0-9a-f]{64}$")
             self.assertTrue(package["path"].endswith(".zip"))
 
-    def test_urls_use_the_locked_revision_and_package_paths(self):
-        for source in self.lock["download_sources"]:
-            base = source["base_url"].format(repository=self.lock["repository"], revision=self.lock["revision"])
-            for package in self.lock["packages"].values():
-                self.assertIn(self.lock["revision"], f"{base}/{package['path']}")
-                self.assertTrue(f"{base}/{package['path']}".startswith("https://"))
+    def test_urls_use_each_repository_revision(self):
+        repo = self.lock["repository"]
+        mirror = self.lock["download_sources"][1]
+        for package in self.lock["packages"].values():
+            urls = [url for url, _ in download_models.download_sources(self.lock, package)]
+            self.assertEqual(urls, [
+                f"https://huggingface.co/{repo}/resolve/{self.lock['revision']}/{package['path']}",
+                f"https://modelscope.cn/models/{repo}/resolve/{mirror['revision']}/{package['path']}",
+            ])
+
+    def test_prepare_falls_back_to_modelscope_after_connection_failure(self):
+        manifest = b'{"kind":"model"}'
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_ZSTANDARD) as output:
+            output.writestr("manifest.json", manifest)
+        data = archive.getvalue()
+        package = {"path": "models/test.zip", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        lock = {**self.lock, "packages": {"model": package}}
+        responses = [URLError("offline"), io.BytesIO(data)]
+        with tempfile.TemporaryDirectory() as root, patch("urllib.request.urlopen", side_effect=responses) as opened:
+            download_models.prepare(lock, Path(root))
+            self.assertEqual((Path(root) / "model/manifest.json").read_bytes(), manifest)
+        urls = [request.args[0] for request in opened.call_args_list]
+        self.assertEqual(urls, [url for url, _ in download_models.download_sources(lock, package)])
 
 
 if __name__ == "__main__":

@@ -121,7 +121,8 @@ std::string replace_all(std::string value, const std::string& needle, const std:
 std::string source_url(const json& source, const json& lock, const json& package) {
     auto base = source.at("base_url").get<std::string>();
     base = replace_all(std::move(base), "{repository}", lock.at("repository").get<std::string>());
-    base = replace_all(std::move(base), "{revision}", lock.at("revision").get<std::string>());
+    const auto revision = source.value("revision", lock.at("revision").get<std::string>());
+    base = replace_all(std::move(base), "{revision}", revision);
     return base + "/" + package.at("path").get<std::string>();
 }
 
@@ -129,7 +130,7 @@ std::string sha256_file(const std::filesystem::path& file) {
     std::ifstream input(file, std::ios::binary);
     if (!input) throw std::runtime_error("Cannot open extracted model file");
     HashHandle hash;
-    std::array<char, 1 << 20> buffer{};
+    std::vector<char> buffer(1 << 20);
     while (input) {
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto count = input.gcount();
@@ -197,7 +198,7 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
     std::ofstream output_stream(output, std::ios::binary | std::ios::trunc);
     if (!output_stream) throw std::runtime_error("Cannot create the temporary model archive");
     HashHandle hash;
-    std::array<char, 1 << 20> buffer{};
+    std::vector<char> buffer(1 << 20);
     uint64_t received = 0;
     uint64_t last_report = 0;
     while (true) {

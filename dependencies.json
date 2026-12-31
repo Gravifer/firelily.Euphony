@@ -40,6 +40,7 @@
       {
         "id": "modelscope",
         "label": "ModelScope",
+        "revision": "635b7f314ba2dda9a2fb45e735cb670dfc90373b",
         "base_url": "https://modelscope.cn/models/{repository}/resolve/{revision}"
       }
     ],

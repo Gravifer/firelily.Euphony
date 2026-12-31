@@ -19,7 +19,8 @@ def download_sources(lock, package):
         "base_url": "https://huggingface.co/{repository}/resolve/{revision}",
     }]
     for source in sources:
-        base = source["base_url"].format(repository=lock["repository"], revision=lock["revision"])
+        revision = source.get("revision", lock["revision"])
+        base = source["base_url"].format(repository=lock["repository"], revision=revision)
         url = f"{base.rstrip('/')}/{package['path']}"
         yield url, source.get("label", source["id"])
 
