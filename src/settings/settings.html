@@ -685,8 +685,9 @@
       try {
         const result = await request('download_models');
         if (!result.ok) throw new Error(result.error || '无法下载推荐模型。');
-        const sources = [result.model_source, result.dictionary_source].filter(Boolean);
+        const sources = [...new Set([result.model_source, result.dictionary_source].filter(Boolean))];
         const completion = result.reused ? '已找到并校验推荐模型' : '已下载推荐模型';
+        let outcome = '当前模型路径和词典配置保持不变';
         if (!hadModelPath) {
           const config = clone(saved);
           config.model_directory = result.model_directory;
@@ -697,12 +698,10 @@
           saved = clone(configured.config || config);
           loadForm(saved);
           showStatus(saved, configured.status || {});
-          setDownloadStatus(`${completion}并启用${sources.length ? `（${[...new Set(sources)].join('、')}）` : ''}。`, 'saved');
-          setState('推荐模型已下载并启用', 'saved');
-        } else {
-          setDownloadStatus(`${completion}${sources.length ? `（${[...new Set(sources)].join('、')}）` : ''}。当前模型路径和词典配置保持不变。`, 'saved');
-          setState('推荐模型已下载，当前配置保持不变', 'saved');
+          outcome = saved.model_enabled ? '模型已启用' : '模型路径已保存，模型仍处于关闭状态';
         }
+        setDownloadStatus(`${completion}${sources.length ? `（${sources.join('、')}）` : ''}。${outcome}。`, 'saved');
+        setState(outcome, 'saved');
       } catch (error) {
         setDownloadStatus('下载未完成。');
         showError('无法下载推荐模型', error.message);
