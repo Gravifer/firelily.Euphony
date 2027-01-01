@@ -54,20 +54,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\manage.ps1 Settings
 
 ## 模型配置 / Model setup
 
-从 [ModelScope](https://modelscope.cn/models/afirelily/Phono-P2C) 或 [Hugging Face](https://huggingface.co/afirelily/Phono-P2C) 下载以下两个包，使用支持 ZIP/Zstandard 的工具分别解压到独立目录。Windows 自带的 `tar.exe` 可以解压当前包。旧版 v2.2 模型仍需使用旧版 Euphony。
+在设置中点击「下载推荐模型」。设置页会先复用校验通过的本地副本。需要下载时，程序先测试系统 `tar.exe` 能否解压 ZIP/Zstandard。测试通过后优先从 Hugging Face 下载，失败时尝试 ModelScope。部分旧版 Windows 的 `tar.exe` 不支持此格式，遇到提示时请按下方说明手动配置。
 
-Download the two archives from either mirror and extract them to separate directories using a ZIP/Zstandard-capable tool. Windows `tar.exe` can extract the current packages. Keep the previous Euphony release for v2.2 models.
+Click “下载推荐模型” in Settings to reuse a verified local copy or download the recommended packages. Before downloading, Euphony checks whether Windows `tar.exe` can extract ZIP/Zstandard files. It then tries Hugging Face first and falls back to ModelScope. If the check fails, use the manual steps below. Some older Windows builds lack the required extraction support.
+
+程序校验压缩包的 SHA-256 和解压后的文件清单，将模型和基础词典分别保存在 `%LOCALAPPDATA%\Euphony\models\<revision>` 下的 `model` 和 `base` 目录，随后不再保留 ZIP。首次配置只补全空缺的路径，保留已有模型路径、召回词典列表和模型开关。下载失败不会更改配置。
+
+Euphony checks each archive’s SHA-256 and verifies the extracted files against their manifests. It keeps the extracted `model` and `base` folders under `%LOCALAPPDATA%\Euphony\models\<revision>` and removes the ZIP files. First-time setup fills in missing paths and preserves existing model paths, dictionary lists and the model switch. Download failures leave settings unchanged.
+
+**手动配置**　从 [ModelScope](https://modelscope.cn/models/afirelily/Phono-P2C) 或 [Hugging Face](https://huggingface.co/afirelily/Phono-P2C) 下载以下两个包，使用支持 ZIP/Zstandard 的工具分别解压到独立目录。旧版 v2.2 模型仍需使用旧版 Euphony。
+
+**Manual setup**　Download the two archives from either mirror and extract them to separate directories using a ZIP/Zstandard-capable tool. Keep the previous Euphony release for v2.2 models.
 
 - 模型 / Model — `models/phono-model-beta01-rvq96-3.zip`
 - 基础词典 / Base dictionary — `dictionaries/phono-dict-base-v3-3.zip`
 
 在设置中选择「模型目录」，将基础词典添加到「模型召回词典」，启用模型并保存。两个目录的根部都应有 `manifest.json`。可按行添加、调整或移除兼容词典，留空关闭静态召回。束宽默认为 3，可调范围为 1–256。加载失败时仍可使用传统候选。原地更新文件后可点击「重新加载已保存的模型与词典」。模型和召回词典独立于安装包，升级保留用户设置和学习记录。
 
-首次配置时也可以点击「下载推荐模型」。设置页会先尝试固定清单中的 Hugging Face 地址，连接或响应失败时再尝试维护者配置的 ModelScope 地址。两个包会下载到 `%LOCALAPPDATA%\Euphony\models\<revision>`，下载后校验 SHA-256、解压并检查 `manifest.json`，然后在没有已有模型路径时写入模型目录和召回词典目录。已有模型路径、召回词典列表、模型启用开关以及手动选择的文件都不会被自动替换。下载失败不会改变现有配置，仍可按本节手动配置。
-
 Choose the model folder under “模型目录”, add the base dictionary under “模型召回词典”, enable the model and save. Each folder must directly contain `manifest.json`. List compatible dictionaries in order, one per line, or clear the list to disable static retrieval. Beam size defaults to 3 and accepts 1–256. Traditional candidates remain available on load failure. Use “重新加载已保存的模型与词典” after replacing files in place. Packages are installed separately. Upgrades preserve preferences and learning records.
-
-For first-time setup, click “下载推荐模型” in Settings. The page tries the pinned Hugging Face URL first and falls back to the maintainer-configured ModelScope URL when the connection or response fails. Both archives are stored under `%LOCALAPPDATA%\Euphony\models\<revision>`, checked by SHA-256, extracted, and checked for `manifest.json`. If no model path exists yet, Settings writes the downloaded model and dictionary directories. Existing model paths, dictionary lists, the model-enabled switch, and manually selected files are left unchanged. A failed download leaves the current configuration untouched, so the manual flow above remains available.
 
 ## 使用 / Usage
 

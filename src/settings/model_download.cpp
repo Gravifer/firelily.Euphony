@@ -96,7 +96,7 @@ std::wstring system_tar() {
 
 struct ExtractorStillRunning : std::runtime_error { using std::runtime_error::runtime_error; };
 
-void wait_for_extractor(HANDLE process, const std::stop_token& stop, DWORD timeout_ms = 10 * 60 * 1000) {
+void wait_for_extractor(HANDLE process, const std::stop_token& stop, DWORD timeout_ms) {
     const auto deadline = GetTickCount64() + timeout_ms;
     DWORD wait;
     do {
@@ -117,7 +117,7 @@ void wait_for_extractor(HANDLE process, const std::stop_token& stop, DWORD timeo
 }
 
 void extract_archive(const std::filesystem::path& archive, const std::filesystem::path& destination,
-    const std::stop_token& stop) {
+    const std::stop_token& stop, DWORD timeout_ms = 10 * 60 * 1000) {
     check_cancelled(stop);
     std::filesystem::create_directories(destination);
     std::wstring command = quote(system_tar()) + L" -xf " + quote(archive) + L" -C " + quote(destination);
@@ -130,7 +130,44 @@ void extract_archive(const std::filesystem::path& archive, const std::filesystem
         throw std::runtime_error("Cannot start Windows tar.exe");
     CloseHandle(process.hThread);
     euphony::UniqueHandle extractor(process.hProcess);
-    wait_for_extractor(extractor.get(), stop);
+    wait_for_extractor(extractor.get(), stop, timeout_ms);
+}
+
+void check_zip_zstandard(const std::filesystem::path& staging, const std::stop_token& stop) {
+    // Listing a ZIP or reading its uncompressed manifest does not exercise method 93.
+    // Python 3.14: with ZipFile("probe.zip", "w") as z:
+    //     z.writestr(ZipInfo("probe.txt"), b"OK", compress_type=ZIP_ZSTANDARD)
+    static constexpr unsigned char probe[] = {
+        0x50, 0x4b, 0x03, 0x04, 0x3f, 0x00, 0x00, 0x00, 0x5d, 0x00, 0x00, 0x00, 0x21, 0x00, 0x2d, 0xd9,
+        0x36, 0xd7, 0x0b, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x70, 0x72,
+        0x6f, 0x62, 0x65, 0x2e, 0x74, 0x78, 0x74, 0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58, 0x11, 0x00, 0x00,
+        0x4f, 0x4b, 0x50, 0x4b, 0x01, 0x02, 0x3f, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x5d, 0x00, 0x00, 0x00,
+        0x21, 0x00, 0x2d, 0xd9, 0x36, 0xd7, 0x0b, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x09, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x70, 0x72, 0x6f, 0x62, 0x65, 0x2e, 0x74, 0x78, 0x74, 0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00,
+        0x00, 0x01, 0x00, 0x01, 0x00, 0x37, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    check_cancelled(stop);
+    const auto archive = staging / L"probe.zip";
+    const auto marker = staging / L"probe.txt";
+    std::ofstream output(archive, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(probe), sizeof(probe));
+    output.close();
+    if (!output) throw std::runtime_error("无法写入解压测试文件，请检查目录权限和磁盘空间。");
+    try {
+        extract_archive(archive, staging, stop, 15000);
+        std::ifstream input(marker, std::ios::binary);
+        if (input.get() != 'O' || input.get() != 'K' || input.get() != std::char_traits<char>::eof())
+            throw std::runtime_error("解压测试结果不正确");
+    } catch (const ExtractorStillRunning&) {
+        throw;
+    } catch (const std::runtime_error& error) {
+        check_cancelled(stop);
+        throw std::runtime_error(std::string("Windows tar.exe 未通过 ZIP/Zstandard 解压测试，尚未下载模型。") +
+            "请按 README 的「模型配置」说明手动下载并解压两个包。\n" + error.what());
+    }
+    std::filesystem::remove(marker);
+    std::filesystem::remove(archive);
 }
 
 std::string replace_all(std::string value, const std::string& needle, const std::string& replacement) {
@@ -329,6 +366,8 @@ nlohmann::json download_models(const std::filesystem::path& executable_directory
     if (!std::filesystem::create_directory(staging))
         throw std::runtime_error("模型下载临时目录已存在，请重试");
     try {
+        if (progress) progress({{"phase", "checking_extractor"}});
+        check_zip_zstandard(staging, stop);
         if (progress) progress({{"phase", "starting"}});
         const auto model = download_with_fallback(lock, lock.at("packages").at("model"), "model", staging, progress, stop);
         const auto base = download_with_fallback(lock, lock.at("packages").at("base"), "base", staging, progress, stop);

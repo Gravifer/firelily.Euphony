@@ -762,7 +762,8 @@
       if (message.op === 'download_progress') {
         if (!downloadInProgress) return;
         const progress = message.result || {};
-        if (progress.phase === 'starting') setDownloadStatus('正在准备推荐模型…');
+        if (progress.phase === 'checking_extractor') setDownloadStatus('正在检查 Windows 对 ZIP/Zstandard 的解压支持…');
+        else if (progress.phase === 'starting') setDownloadStatus('正在准备推荐模型…');
         else if (progress.phase === 'download') {
           const total = Number(progress.total), received = Number(progress.received);
           const packageName = progress.package === 'base' ? '召回词典' : '神经模型';
