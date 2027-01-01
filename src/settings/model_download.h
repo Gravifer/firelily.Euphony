@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <stop_token>
 
 #include <nlohmann/json.hpp>
 
@@ -13,6 +14,6 @@ using ModelDownloadProgress = std::function<void(const nlohmann::json&)>;
 // current user's Euphony data directory. The returned object contains the
 // two unpacked directories and the sources that succeeded.
 nlohmann::json download_models(const std::filesystem::path& executable_directory,
-    const ModelDownloadProgress& progress = {});
+    const ModelDownloadProgress& progress = {}, std::stop_token stop = {});
 
 }

@@ -21,6 +21,10 @@
 namespace {
 using nlohmann::json;
 
+void check_cancelled(const std::stop_token& stop) {
+    if (stop.stop_requested()) throw std::runtime_error("已取消模型下载");
+}
+
 class WinHandle {
 public:
     explicit WinHandle(HINTERNET value = nullptr) : value_(value) {}
@@ -90,7 +94,31 @@ std::wstring system_tar() {
     return tar.wstring();
 }
 
-void extract_archive(const std::filesystem::path& archive, const std::filesystem::path& destination) {
+struct ExtractorStillRunning : std::runtime_error { using std::runtime_error::runtime_error; };
+
+void wait_for_extractor(HANDLE process, const std::stop_token& stop, DWORD timeout_ms = 10 * 60 * 1000) {
+    const auto deadline = GetTickCount64() + timeout_ms;
+    DWORD wait;
+    do {
+        wait = WaitForSingleObject(process, 100);
+    } while (wait == WAIT_TIMEOUT && !stop.stop_requested() && GetTickCount64() < deadline);
+    if (wait != WAIT_OBJECT_0) {
+        // Termination is asynchronous. Never remove staging while tar may still be writing.
+        TerminateProcess(process, ERROR_CANCELLED);
+        if (WaitForSingleObject(process, 5000) != WAIT_OBJECT_0)
+            throw ExtractorStillRunning("无法确认解压进程已退出，已保留临时目录。");
+        check_cancelled(stop);
+        throw std::runtime_error(wait == WAIT_TIMEOUT ? "Windows tar.exe 解压超时" : "无法等待解压进程退出");
+    }
+    check_cancelled(stop);
+    DWORD exit_code = 0;
+    if (!GetExitCodeProcess(process, &exit_code) || exit_code != 0)
+        throw std::runtime_error("Windows tar.exe 无法解压模型包");
+}
+
+void extract_archive(const std::filesystem::path& archive, const std::filesystem::path& destination,
+    const std::stop_token& stop) {
+    check_cancelled(stop);
     std::filesystem::create_directories(destination);
     std::wstring command = quote(system_tar()) + L" -xf " + quote(archive) + L" -C " + quote(destination);
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
@@ -101,12 +129,8 @@ void extract_archive(const std::filesystem::path& archive, const std::filesystem
             nullptr, nullptr, &startup, &process))
         throw std::runtime_error("Cannot start Windows tar.exe");
     CloseHandle(process.hThread);
-    const auto wait = WaitForSingleObject(process.hProcess, 10 * 60 * 1000);
-    DWORD exit_code = 0;
-    if (wait == WAIT_OBJECT_0) GetExitCodeProcess(process.hProcess, &exit_code);
-    CloseHandle(process.hProcess);
-    if (wait != WAIT_OBJECT_0) throw std::runtime_error("Windows tar.exe timed out");
-    if (exit_code != 0) throw std::runtime_error("Windows tar.exe could not extract the model package");
+    euphony::UniqueHandle extractor(process.hProcess);
+    wait_for_extractor(extractor.get(), stop);
 }
 
 std::string replace_all(std::string value, const std::string& needle, const std::string& replacement) {
@@ -126,12 +150,13 @@ std::string source_url(const json& source, const json& lock, const json& package
     return base + "/" + package.at("path").get<std::string>();
 }
 
-std::string sha256_file(const std::filesystem::path& file) {
+std::string sha256_file(const std::filesystem::path& file, const std::stop_token& stop) {
     std::ifstream input(file, std::ios::binary);
     if (!input) throw std::runtime_error("Cannot open extracted model file");
     HashHandle hash;
     std::vector<char> buffer(1 << 20);
     while (input) {
+        check_cancelled(stop);
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto count = input.gcount();
         if (count > 0) hash.add(buffer.data(), static_cast<size_t>(count));
@@ -140,7 +165,8 @@ std::string sha256_file(const std::filesystem::path& file) {
     return hash.finish();
 }
 
-void validate_package(const std::filesystem::path& root, const json& manifest, const std::string& kind) {
+void validate_package(const std::filesystem::path& root, const json& manifest, const std::string& kind,
+    const std::stop_token& stop) {
     if (manifest.value("kind", "") != kind) throw std::runtime_error("The downloaded package has an unexpected manifest kind");
     if (!manifest.contains("files") || !manifest.at("files").is_array()) throw std::runtime_error("The downloaded package has no file manifest");
     for (const auto& entry : manifest.at("files")) {
@@ -149,23 +175,23 @@ void validate_package(const std::filesystem::path& root, const json& manifest, c
         const auto file = (root / relative).lexically_normal();
         if (!std::filesystem::is_regular_file(file)) throw std::runtime_error("The downloaded package is missing " + entry.at("path").get<std::string>());
         if (std::filesystem::file_size(file) != entry.at("size").get<uint64_t>()) throw std::runtime_error("The downloaded package has a size mismatch");
-        if (sha256_file(file) != entry.at("sha256").get<std::string>()) throw std::runtime_error("The downloaded package has a SHA-256 mismatch");
+        if (sha256_file(file, stop) != entry.at("sha256").get<std::string>()) throw std::runtime_error("The downloaded package has a SHA-256 mismatch");
     }
 }
 
-json read_manifest(const std::filesystem::path& directory, const std::string& kind) {
+void read_manifest(const std::filesystem::path& directory, const std::string& kind, const std::stop_token& stop) {
+    check_cancelled(stop);
     const auto path = directory / L"manifest.json";
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("The downloaded package has no manifest.json");
     json manifest;
     input >> manifest;
-    validate_package(directory, manifest, kind);
-    return manifest;
+    validate_package(directory, manifest, kind, stop);
 }
 
 void download_file(const std::string& url, const std::filesystem::path& output, uint64_t expected_size,
     const std::string& expected_sha256, const std::string& package, const std::string& source,
-    const euphony::ModelDownloadProgress& progress) {
+    const euphony::ModelDownloadProgress& progress, const std::stop_token& stop) {
     const auto wide_url = euphony::wide(url);
     URL_COMPONENTSW components{};
     components.dwStructSize = sizeof(components);
@@ -180,15 +206,21 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
     WinHandle session(WinHttpOpen(L"Euphony model setup/0.3.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session) throw std::runtime_error("Cannot initialize Windows HTTP");
-    WinHttpSetTimeouts(session.get(), 30000, 30000, 30000, 120000);
+    // Synchronous WinHTTP calls must finish before their handles can be closed.
+    if (!WinHttpSetTimeouts(session.get(), 15000, 15000, 15000, 30000))
+        throw std::runtime_error("Cannot set model download timeouts");
     WinHandle connection(WinHttpConnect(session.get(), host.c_str(), components.nScheme == INTERNET_SCHEME_HTTPS ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0));
     if (!connection) throw std::runtime_error("Cannot connect to the model source");
     const DWORD flags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     WinHandle request(WinHttpOpenRequest(connection.get(), L"GET", path.c_str(), nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags));
     if (!request) throw std::runtime_error("Cannot create the model download request");
+    check_cancelled(stop);
     if (!WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(request.get(), nullptr))
+            WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+        throw std::runtime_error("Cannot send model download request");
+    check_cancelled(stop);
+    if (!WinHttpReceiveResponse(request.get(), nullptr))
         throw std::runtime_error("The model source did not respond");
     DWORD status = 0, status_size = sizeof(status);
     if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
@@ -202,10 +234,12 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
     uint64_t received = 0;
     uint64_t last_report = 0;
     while (true) {
+        check_cancelled(stop);
         DWORD available = 0;
         if (!WinHttpQueryDataAvailable(request.get(), &available)) throw std::runtime_error("The model download was interrupted");
         if (!available) break;
         while (available) {
+            check_cancelled(stop);
             DWORD read = 0;
             const DWORD amount = std::min<DWORD>(available, static_cast<DWORD>(buffer.size()));
             if (!WinHttpReadData(request.get(), buffer.data(), amount, &read) || !read)
@@ -231,9 +265,10 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
 struct DownloadedPackage { std::filesystem::path archive; std::string source; };
 
 DownloadedPackage download_with_fallback(const json& lock, const json& package, const std::string& package_id,
-    const std::filesystem::path& downloads, const euphony::ModelDownloadProgress& progress) {
+    const std::filesystem::path& downloads, const euphony::ModelDownloadProgress& progress, const std::stop_token& stop) {
     std::vector<std::string> failures;
     for (const auto& source : lock.at("download_sources")) {
+        check_cancelled(stop);
         const auto source_id = source.at("id").get<std::string>();
         const auto label = source.value("label", source_id);
         const auto partial = downloads / (package_id + ".zip.partial");
@@ -241,12 +276,13 @@ DownloadedPackage download_with_fallback(const json& lock, const json& package, 
         std::filesystem::remove(partial, ignored);
         try {
             download_file(source_url(source, lock, package), partial, package.at("size").get<uint64_t>(),
-                package.at("sha256").get<std::string>(), package_id, label, progress);
+                package.at("sha256").get<std::string>(), package_id, label, progress, stop);
             const auto archive = downloads / (package_id + ".zip");
             std::filesystem::remove(archive, ignored);
             std::filesystem::rename(partial, archive);
             return {archive, label};
         } catch (const std::exception& error) {
+            check_cancelled(stop);
             failures.push_back(label + ": " + error.what());
             std::filesystem::remove(partial, ignored);
         }
@@ -266,7 +302,8 @@ std::string unique_suffix() {
 namespace euphony {
 
 nlohmann::json download_models(const std::filesystem::path& executable_directory,
-    const ModelDownloadProgress& progress) {
+    const ModelDownloadProgress& progress, std::stop_token stop) {
+    check_cancelled(stop);
     const auto catalog = executable_directory / L"data/dependencies.json";
     std::ifstream input(catalog, std::ios::binary);
     if (!input) throw std::runtime_error("安装包缺少模型下载清单");
@@ -281,32 +318,36 @@ nlohmann::json download_models(const std::filesystem::path& executable_directory
     std::error_code ignored;
     std::filesystem::create_directories(root);
     if (std::filesystem::is_directory(model_directory) && std::filesystem::is_directory(dictionary_directory)) {
-        read_manifest(model_directory, "model");
-        read_manifest(dictionary_directory, "dictionary");
+        read_manifest(model_directory, "model", stop);
+        read_manifest(dictionary_directory, "dictionary", stop);
         return {{"ok", true}, {"reused", true}, {"revision", lock.at("revision")},
             {"model_directory", utf8(model_directory.wstring())},
             {"dictionary_directory", utf8(dictionary_directory.wstring())}};
     }
     if (std::filesystem::exists(final_root)) throw std::runtime_error("模型目录已存在但不完整，请手动移走后重试");
     const auto staging = root / (revision + L".staging-" + wide(unique_suffix()));
-    std::filesystem::create_directories(staging);
+    if (!std::filesystem::create_directory(staging))
+        throw std::runtime_error("模型下载临时目录已存在，请重试");
     try {
         if (progress) progress({{"phase", "starting"}});
-        const auto model = download_with_fallback(lock, lock.at("packages").at("model"), "model", staging, progress);
-        const auto base = download_with_fallback(lock, lock.at("packages").at("base"), "base", staging, progress);
+        const auto model = download_with_fallback(lock, lock.at("packages").at("model"), "model", staging, progress, stop);
+        const auto base = download_with_fallback(lock, lock.at("packages").at("base"), "base", staging, progress, stop);
         if (progress) progress({{"phase", "extracting"}});
-        extract_archive(model.archive, staging / L"model");
-        extract_archive(base.archive, staging / L"base");
-        read_manifest(staging / L"model", "model");
-        read_manifest(staging / L"base", "dictionary");
+        extract_archive(model.archive, staging / L"model", stop);
+        extract_archive(base.archive, staging / L"base", stop);
+        read_manifest(staging / L"model", "model", stop);
+        read_manifest(staging / L"base", "dictionary", stop);
         std::filesystem::remove(model.archive, ignored);
         std::filesystem::remove(base.archive, ignored);
+        check_cancelled(stop);
         std::filesystem::rename(staging, final_root);
         if (progress) progress({{"phase", "completed"}});
         return {{"ok", true}, {"reused", false}, {"revision", lock.at("revision")},
             {"model_directory", utf8(model_directory.wstring())},
             {"dictionary_directory", utf8(dictionary_directory.wstring())},
             {"model_source", model.source}, {"dictionary_source", base.source}};
+    } catch (const ExtractorStillRunning&) {
+        throw;
     } catch (...) {
         std::filesystem::remove_all(staging, ignored);
         throw;

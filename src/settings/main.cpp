@@ -22,6 +22,7 @@
 #include <iomanip>
 #include <mutex>
 #include <sstream>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
@@ -79,7 +80,7 @@ public:
     ~SettingsApp() {
         {
             std::lock_guard lock(mutex_);
-            stopping_ = true;
+            stop_.request_stop();
             requests_.clear();
         }
         wake_.notify_one();
@@ -156,7 +157,7 @@ private:
     std::condition_variable wake_;
     std::deque<json> requests_;
     std::deque<json> responses_;
-    bool stopping_ = false;
+    std::stop_source stop_;
     int exit_code_ = 0;
     std::filesystem::path test_output_;
     ULONGLONG test_started_ = 0;
@@ -234,7 +235,7 @@ private:
                 return 0;
             case WM_DESTROY: {
                 std::lock_guard lock(app->mutex_);
-                app->stopping_ = true;
+                app->stop_.request_stop();
                 app->wake_.notify_one();
                 PostQuitMessage(app->exit_code_);
                 return 0;
@@ -318,10 +319,7 @@ private:
         }
     }
 
-    bool stopping() {
-        std::lock_guard lock(mutex_);
-        return stopping_;
-    }
+    bool stopping() const { return stop_.stop_requested(); }
 
     void configure_webview() {
         ComPtr<ICoreWebView2Settings> settings;
@@ -438,7 +436,7 @@ private:
     void queue_response(json response) {
         {
             std::lock_guard lock(mutex_);
-            if (stopping_) return;
+            if (stopping()) return;
             responses_.push_back(std::move(response));
         }
         PostMessageW(window_, response_message, 0, 0);
@@ -465,7 +463,7 @@ private:
         bool full = false;
         {
             std::lock_guard lock(mutex_);
-            if (stopping_) return;
+            if (stopping()) return;
             full = requests_.size() >= 8;
             if (!full) requests_.push_back(request);
         }
@@ -478,8 +476,8 @@ private:
             json request;
             {
                 std::unique_lock lock(mutex_);
-                wake_.wait(lock, [this] { return stopping_ || !requests_.empty(); });
-                if (stopping_) return;
+                wake_.wait(lock, [this] { return stopping() || !requests_.empty(); });
+                if (stopping()) return;
                 request = std::move(requests_.front());
                 requests_.pop_front();
             }
@@ -488,7 +486,7 @@ private:
                 if (request["op"] == "download_models") {
                     result = euphony::download_models(executable_directory(), [this, id = request["id"]](const json& progress) {
                         queue_response({{"id", id}, {"op", "download_progress"}, {"result", progress}});
-                    });
+                    }, stop_.get_token());
                 } else {
                     if (!euphony::ensure_broker()) throw std::runtime_error("无法启动 Euphony 输入服务，请检查程序安装目录。");
                     euphony::IpcClient client(15000);
