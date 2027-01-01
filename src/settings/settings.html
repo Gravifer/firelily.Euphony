@@ -374,6 +374,15 @@
     <div class="actions"><button id="revert" type="button" class="button" disabled>取消更改</button><button id="save" type="button" class="button primary" disabled>保存设置</button></div>
   </footer>
   <script>
+  // Fill only paths that stayed empty while the download was in progress.
+  function modelDownloadPatch(before, current, download) {
+    if (before.model_directory || current.model_directory) return null;
+    const patch = {model_directory:download.model_directory};
+    if (!before.engine?.dictionaries?.length && !current.engine?.dictionaries?.length)
+      patch.engine = {dictionaries:[download.dictionary_directory]};
+    return patch;
+  }
+
   (() => {
     'use strict';
     const $ = id => document.getElementById(id);
@@ -676,35 +685,34 @@
     $('settings').addEventListener('submit', event => { event.preventDefault(); save(); });
     $('model-download').addEventListener('click', async () => {
       if (dirty || busy || !saved) return;
-      const hadModelPath = Boolean(String(saved.model_directory || '').trim());
-      const hadDictionaries = Array.isArray(saved.engine?.dictionaries) && saved.engine.dictionaries.length > 0;
       setBusy(true);
       downloadInProgress = true;
+      let completion = '';
       clearError();
       setDownloadStatus('正在准备推荐模型…');
       try {
         const result = await request('download_models');
         if (!result.ok) throw new Error(result.error || '无法下载推荐模型。');
         const sources = [...new Set([result.model_source, result.dictionary_source].filter(Boolean))];
-        const completion = result.reused ? '已找到并校验推荐模型' : '已下载推荐模型';
+        completion = result.reused ? '已找到并校验推荐模型' : '已下载推荐模型';
+        // Tray commands can change the broker configuration independently of this page.
+        let latest = await request('get_config');
+        if (!latest.ok || !latest.config) throw new Error(latest.error || '无法读取当前配置。');
+        const patch = modelDownloadPatch(saved, latest.config, result);
         let outcome = '当前模型路径和词典配置保持不变';
-        if (!hadModelPath) {
-          const config = clone(saved);
-          config.model_directory = result.model_directory;
-          config.engine = config.engine || {};
-          if (!hadDictionaries) config.engine.dictionaries = [result.dictionary_directory];
-          const configured = await request('set_config', {config, reload_model:true});
-          if (!configured.ok) throw new Error(configured.error || '模型已下载，但无法写入配置。');
-          saved = clone(configured.config || config);
-          loadForm(saved);
-          showStatus(saved, configured.status || {});
-          outcome = saved.model_enabled ? '模型已启用' : '模型路径已保存，模型仍处于关闭状态';
+        if (patch) {
+          latest = await request('set_config', {config:patch, reload_model:true});
+          if (!latest.ok || !latest.config) throw new Error(latest.error || '无法确认配置是否已保存。');
+          outcome = latest.config.model_enabled ? '模型已启用' : '模型路径已保存，模型仍处于关闭状态';
         }
+        saved = clone(latest.config);
+        loadForm(saved);
+        showStatus(saved, latest.status || {});
         setDownloadStatus(`${completion}${sources.length ? `（${sources.join('、')}）` : ''}。${outcome}。`, 'saved');
         setState(outcome, 'saved');
       } catch (error) {
-        setDownloadStatus('下载未完成。');
-        showError('无法下载推荐模型', error.message);
+        setDownloadStatus(completion ? `${completion}，请重新载入设置以确认配置。` : '下载未完成。');
+        showError(completion ? '无法确认模型配置' : '无法下载推荐模型', error.message);
       } finally { downloadInProgress = false; setBusy(false); }
     });
     $('reload-model').addEventListener('click', async () => {
