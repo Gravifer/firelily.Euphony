@@ -584,9 +584,19 @@
     function setDownloadStatus(text) {
       $('model-download-status').textContent = text;
     }
-    let statusTimer;
+    let statusTimer = null;
+    function scheduleStatusPoll(config) {
+      statusTimer = setTimeout(async () => {
+        if (saved !== config || busy) return;
+        try {
+          const response = await request('get_config');
+          if (response.ok && saved === config && !busy) showStatus(config, response.status);
+        } catch (error) { showError('无法读取模型状态', error.message); }
+      }, 750);
+    }
     function showStatus(config, status = {}) {
       clearTimeout(statusTimer);
+      statusTimer = null;
       const lex = status.user_lexicon || {};
       const encoding = config.user_words_enabled && config.user_word_mode !== 'rules' && config.model_enabled && status.model_ready;
       const info = [`用户词 ${lex.words || 0} 条`];
@@ -606,13 +616,7 @@
       if ((config.model_enabled && config.model_directory && !status.model_ready && !status.model_error) ||
           lex.pending_keys || (encoding && lex.available && !lex.encoding_failed &&
           (lex.running || (lex.pending && !config.pause_user_encoding)))) {
-        statusTimer = setTimeout(async () => {
-          if (saved !== config || busy) return;
-          try {
-            const response = await request('get_config');
-            if (response.ok && saved === config && !busy) showStatus(config, response.status);
-          } catch (error) { showError('无法读取模型状态', error.message); }
-        }, 750);
+        scheduleStatusPoll(config);
       }
       const modelReady = status.model_ready === true;
       const dictionaryReady = status.dictionary_ready === true;
@@ -699,6 +703,11 @@
     $('settings').addEventListener('submit', event => { event.preventDefault(); save(); });
     $('model-download').addEventListener('click', async () => {
       if (dirty || busy || !saved) return;
+      // The worker cannot answer status requests during a download. On success
+      // showStatus decides whether the new configuration still needs polling.
+      const resumePolling = statusTimer !== null;
+      clearTimeout(statusTimer);
+      statusTimer = null;
       setBusy(true);
       let download;
       clearError();
@@ -726,6 +735,7 @@
       } catch (error) {
         setDownloadStatus(download ? modelDownloadSummary(download, '请重新载入设置以确认配置') : '下载未完成。');
         showError(download ? '无法确认模型配置' : '无法下载推荐模型', error.message);
+        if (resumePolling) scheduleStatusPoll(saved);
       } finally { setBusy(false); }
     });
     $('reload-model').addEventListener('click', async () => {
