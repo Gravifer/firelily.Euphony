@@ -12,6 +12,7 @@
 #include "common/ipc.h"
 #include "common/config.h"
 #include "model_download.h"
+#include "web_message.h"
 #include "window_frame.h"
 
 #include <algorithm>
@@ -430,7 +431,7 @@ private:
     }
 
     void send(const json& response) {
-        if (webview_ && !stopping()) webview_->PostWebMessageAsJson(wide(response.dump()).c_str());
+        if (webview_ && !stopping()) webview_->PostWebMessageAsJson(euphony::settings_web_message(response).c_str());
     }
 
     void queue_response(json response) {
