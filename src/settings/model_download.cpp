@@ -309,16 +309,20 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
 
 struct DownloadedPackage { std::filesystem::path archive; std::string source; };
 
-DownloadedPackage download_with_fallback(const json& lock, const json& package, const std::string& package_id,
+DownloadedPackage download_with_fallback(json& lock, const json& package, const std::string& package_id,
     const std::filesystem::path& downloads, const euphony::ModelDownloadProgress& progress, const std::stop_token& stop) {
     std::vector<std::string> failures;
-    for (const auto& source : lock.at("download_sources")) {
+    auto& sources = lock.at("download_sources");
+    for (auto it = sources.begin(); it != sources.end(); ++it) {
         check_cancelled(stop);
+        const auto& source = *it;
         const auto source_id = source.at("id").get<std::string>();
         const auto label = source.value("label", source_id);
         const auto partial = downloads / (package_id + ".zip.partial");
         std::error_code ignored;
         std::filesystem::remove(partial, ignored);
+        if (progress) progress({{"phase", "connecting"}, {"package", package_id}, {"source", label}});
+        check_cancelled(stop);
         try {
             download_file(source_url(source, lock, package), partial, package.at("size").get<uint64_t>(),
                 package.at("sha256").get<std::string>(), package_id, label, progress, stop);
@@ -332,6 +336,8 @@ DownloadedPackage download_with_fallback(const json& lock, const json& package, 
         }
         const auto archive = downloads / (package_id + ".zip");
         std::filesystem::rename(partial, archive);
+        // This catalog is local to one download. Keep the other mirrors in order.
+        std::rotate(sources.begin(), it, it + 1);
         return {archive, label};
     }
     std::ostringstream message;
@@ -354,7 +360,7 @@ nlohmann::json download_models(const std::filesystem::path& executable_directory
     const auto catalog = executable_directory / L"data/dependencies.json";
     std::ifstream input(catalog, std::ios::binary);
     if (!input) throw std::runtime_error("安装包缺少模型下载清单");
-    const auto lock = json::parse(input).at("model");
+    auto lock = json::parse(input).at("model");
     if (!lock.contains("download_sources") || !lock.at("download_sources").is_array() || lock.at("download_sources").empty())
         throw std::runtime_error("模型下载清单没有可用来源");
     const auto root = user_directory() / L"models";

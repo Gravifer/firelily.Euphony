@@ -772,11 +772,12 @@
       if (message.op === 'download_progress') {
         if (waiting.op !== 'download_models') return;
         const progress = message.result || {};
+        const packageName = progress.package === 'base' ? '召回词典' : '神经模型';
         if (progress.phase === 'checking_extractor') setDownloadStatus('正在检查 Windows 对 ZIP/Zstandard 的解压支持…');
         else if (progress.phase === 'starting') setDownloadStatus('正在准备推荐模型…');
+        else if (progress.phase === 'connecting') setDownloadStatus(`正在连接 ${progress.source}，准备下载${packageName}…`);
         else if (progress.phase === 'download') {
           const total = Number(progress.total), received = Number(progress.received);
-          const packageName = progress.package === 'base' ? '召回词典' : '神经模型';
           const source = progress.source ? ` · ${progress.source}` : '';
           setDownloadStatus(total > 0 ? `正在下载${packageName}${source} · ${Math.floor(received / total * 100)}%` : `正在下载${packageName}${source}…`);
         } else if (progress.phase === 'extracting') setDownloadStatus('正在解压并校验推荐模型…');

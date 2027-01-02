@@ -39,9 +39,12 @@ def download_blocks(url):
         raise SourceError(str(error)) from error
 
 
-def download_package(lock, package, archive):
+def download_package(lock, package, archive, preferred=0):
     failures = []
-    for url, source_label in download_sources(lock, package):
+    sources = list(enumerate(download_sources(lock, package)))
+    if preferred:
+        sources.insert(0, sources.pop(preferred))
+    for index, (url, source_label) in sources:
         archive.seek(0)
         archive.truncate()
         try:
@@ -52,7 +55,7 @@ def download_package(lock, package, archive):
             archive.seek(0)
             if hashlib.file_digest(archive, "sha256").hexdigest() != package["sha256"]:
                 raise SourceError("Release fixture checksum mismatch")
-            return
+            return index
         except SourceError as error:
             failures.append(f"{source_label}: {error}")
     raise RuntimeError("Unable to download the pinned model package from any source\n" + "\n".join(failures))
@@ -64,10 +67,11 @@ def prepare(lock, target):
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target, prefix=".fixtures-") as temporary:
         pending = []
+        preferred = 0
         for directory, package in lock["packages"].items():
             staged = Path(temporary) / directory
             with tempfile.TemporaryFile(dir=temporary) as archive:
-                download_package(lock, package, archive)
+                preferred = download_package(lock, package, archive, preferred)
                 with zipfile.ZipFile(archive) as z:
                     z.extractall(staged)
             destination = target / directory

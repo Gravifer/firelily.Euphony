@@ -54,9 +54,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\manage.ps1 Settings
 
 ## 模型配置 / Model setup
 
-在设置中点击「下载推荐模型」。设置页会先复用校验通过的本地副本。需要下载时，程序先测试系统 `tar.exe` 能否解压 ZIP/Zstandard。测试通过后优先从 Hugging Face 下载，失败时尝试 ModelScope。部分旧版 Windows 的 `tar.exe` 不支持此格式，遇到提示时请按下方说明手动配置。
+在设置中点击「下载推荐模型」。设置页会先复用校验通过的本地副本。需要下载时，程序先测试系统 `tar.exe` 能否解压 ZIP/Zstandard。测试通过后优先从 Hugging Face 下载模型，失败时尝试 ModelScope。词典优先从本次模型下载成功的来源获取。部分旧版 Windows 的 `tar.exe` 不支持此格式，遇到提示时请按下方说明手动配置。
 
-Click “下载推荐模型” in Settings to reuse a verified local copy or download the recommended packages. Before downloading, Euphony checks whether Windows `tar.exe` can extract ZIP/Zstandard files. It then tries Hugging Face first and falls back to ModelScope. If the check fails, use the manual steps below. Some older Windows builds lack the required extraction support.
+Click “下载推荐模型” in Settings to reuse a verified local copy or download the recommended packages. Before downloading, Euphony checks whether Windows `tar.exe` can extract ZIP/Zstandard files. It tries Hugging Face first for the model and falls back to ModelScope. For the dictionary, it tries the source that delivered the model first. If the extraction check fails, use the manual steps below. Some older Windows builds lack the required extraction support.
 
 程序校验压缩包的 SHA-256 和解压后的文件清单，将模型和基础词典分别保存在 `%LOCALAPPDATA%\Euphony\models\<revision>` 下的 `model` 和 `base` 目录，随后不再保留 ZIP。首次配置只补全空缺的路径，保留已有模型路径、召回词典列表和模型开关。下载失败不会更改配置。
 

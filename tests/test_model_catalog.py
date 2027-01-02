@@ -62,6 +62,22 @@ class ModelCatalogTests(unittest.TestCase):
         urls = [request.args[0] for request in opened.call_args_list]
         self.assertEqual(urls, [url for url, _ in download_models.download_sources(lock, lock["packages"]["model"])])
 
+    def test_prefer_successful_source_only_for_this_download_and_keep_fallback(self):
+        lock, data, _ = self.fixture()
+        model = lock["packages"]["model"]
+        base = lock["packages"]["base"] = {**model, "path": "dictionaries/test.zip"}
+        primary, mirror = [url for url, _ in download_models.download_sources(lock, model)]
+        primary_base, mirror_base = [url for url, _ in download_models.download_sources(lock, base)]
+        responses = [URLError("offline"), io.BytesIO(data), io.BytesIO(data),
+                     URLError("offline"), io.BytesIO(data), URLError("mirror down"), io.BytesIO(data)]
+        with tempfile.TemporaryDirectory() as root, patch("urllib.request.urlopen", side_effect=responses) as opened:
+            download_models.prepare(lock, Path(root) / "first")
+            download_models.prepare(lock, Path(root) / "second")
+        self.assertEqual([request.args[0] for request in opened.call_args_list], [
+            primary, mirror, mirror_base,
+            primary, mirror, mirror_base, primary_base,
+        ])
+
     def test_interrupted_or_corrupt_download_retries_from_scratch(self):
         lock, data, _ = self.fixture()
         interrupted = io.BytesIO()
