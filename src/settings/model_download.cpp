@@ -205,11 +205,15 @@ std::string sha256_file(const std::filesystem::path& file, const std::stop_token
 void validate_package(const std::filesystem::path& root, const json& manifest, const std::string& kind,
     const std::stop_token& stop) {
     if (manifest.value("kind", "") != kind) throw std::runtime_error("The downloaded package has an unexpected manifest kind");
-    if (!manifest.contains("files") || !manifest.at("files").is_array()) throw std::runtime_error("The downloaded package has no file manifest");
-    for (const auto& entry : manifest.at("files")) {
+    const auto files = manifest.find("files");
+    if (files == manifest.end() || !files->is_array() || files->empty()) throw std::runtime_error("The package has no file entries");
+    for (const auto& entry : *files) {
         const auto relative = std::filesystem::path(euphony::wide(entry.at("path").get<std::string>()));
-        if (relative.is_absolute() || relative.lexically_normal() != relative) throw std::runtime_error("The downloaded package contains an unsafe path");
-        const auto file = (root / relative).lexically_normal();
+        if (!relative.has_filename() || relative.has_root_path() || relative.native().find(L'\0') != std::wstring::npos ||
+            relative.native().find(L':') != std::wstring::npos ||
+            std::any_of(relative.begin(), relative.end(), [](const auto& part) { return part == L"." || part == L".."; }))
+            throw std::runtime_error("The package contains an unsafe path");
+        const auto file = root / relative;
         if (!std::filesystem::is_regular_file(file)) throw std::runtime_error("The downloaded package is missing " + entry.at("path").get<std::string>());
         if (std::filesystem::file_size(file) != entry.at("size").get<uint64_t>()) throw std::runtime_error("The downloaded package has a size mismatch");
         if (sha256_file(file, stop) != entry.at("sha256").get<std::string>()) throw std::runtime_error("The downloaded package has a SHA-256 mismatch");
@@ -354,14 +358,19 @@ nlohmann::json download_models(const std::filesystem::path& executable_directory
     const auto dictionary_directory = final_root / L"base";
     std::error_code ignored;
     std::filesystem::create_directories(root);
-    if (std::filesystem::is_directory(model_directory) && std::filesystem::is_directory(dictionary_directory)) {
-        read_manifest(model_directory, "model", stop);
-        read_manifest(dictionary_directory, "dictionary", stop);
+    if (std::filesystem::exists(final_root)) {
+        try {
+            read_manifest(model_directory, "model", stop);
+            read_manifest(dictionary_directory, "dictionary", stop);
+        } catch (const std::exception& error) {
+            check_cancelled(stop);
+            throw std::runtime_error("本地模型或召回词典未通过校验，请将以下目录移走后重试：\n" +
+                utf8(final_root.wstring()) + "\n" + error.what());
+        }
         return {{"ok", true}, {"reused", true}, {"revision", lock.at("revision")},
             {"model_directory", utf8(model_directory.wstring())},
             {"dictionary_directory", utf8(dictionary_directory.wstring())}};
     }
-    if (std::filesystem::exists(final_root)) throw std::runtime_error("模型目录已存在但不完整，请手动移走后重试");
     const auto staging = root / (revision + L".staging-" + wide(unique_suffix()));
     if (!std::filesystem::create_directory(staging))
         throw std::runtime_error("模型下载临时目录已存在，请重试");

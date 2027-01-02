@@ -81,11 +81,13 @@ else()
         COMMAND ${CMAKE_COMMAND} -E make_directory "${catalog_dir}/data"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.json" "${catalog}"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.json" VERBATIM)
-    add_executable(EuphonySettings WIN32 src/settings/main.cpp src/settings/model_download.cpp src/euphony.rc "${catalog}")
+    add_library(euphony_model_download STATIC src/settings/model_download.cpp)
+    target_link_libraries(euphony_model_download PUBLIC euphony_common PRIVATE winhttp bcrypt)
+    add_executable(EuphonySettings WIN32 src/settings/main.cpp src/euphony.rc "${catalog}")
     target_include_directories(EuphonySettings PRIVATE img)
     set_property(TARGET EuphonySettings APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/settings/settings.html")
     target_include_directories(EuphonySettings PRIVATE "${WEBVIEW2_SDK_DIR}/build/native/include")
-    target_link_libraries(EuphonySettings PRIVATE euphony_common gdi32 uuid comctl32 dwmapi gdiplus winhttp bcrypt)
+    target_link_libraries(EuphonySettings PRIVATE euphony_model_download gdi32 uuid comctl32 dwmapi gdiplus)
     add_custom_command(TARGET EuphonySettings POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/src/settings/settings.html" "$<TARGET_FILE_DIR:EuphonySettings>/settings.html"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WEBVIEW2_SDK_DIR}/build/native/x64/WebView2Loader.dll"
@@ -121,6 +123,9 @@ else()
         add_executable(common_tests tests/common_tests.cpp)
         target_link_libraries(common_tests PRIVATE euphony_common)
         add_test(NAME common COMMAND common_tests)
+        add_executable(model_download_tests tests/model_download_tests.cpp)
+        target_link_libraries(model_download_tests PRIVATE euphony_model_download)
+        add_test(NAME model_download COMMAND model_download_tests)
         if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/engine_tests.cpp")
             add_executable(engine_tests tests/engine_tests.cpp)
             target_link_libraries(engine_tests PRIVATE euphony_engine)
