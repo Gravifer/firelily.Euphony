@@ -648,6 +648,7 @@ private:
         )JS"
         LR"JS(
             const download = {model_directory:'C:/model',dictionary_directory:'C:/base'};
+            const summary = modelDownloadSummary({...download,reused:true},'配置保持不变');
             const before = {model_enabled:true,page_size:5};
             const current = {config:{model_enabled:false,page_size:9}};
             const patch = modelDownloadPatch(before,current,download);
@@ -703,6 +704,7 @@ private:
                 model_status:document.getElementById('model-status').textContent,
                 model_download_button:!!document.getElementById('model-download'),
                 model_download_patch:pathPatch,
+                model_download_paths:summary.includes(download.model_directory) && summary.includes(download.dictionary_directory),
                 model_download_waits_for_worker:waitsForWorker,
                 model_download_preserves_invalid_config:modelDownloadPatch(before,invalid,download) === null,
                 model_download_status:!!document.getElementById('model-download-status'),
@@ -739,7 +741,7 @@ private:
                             test_dom_.value("scheme_toggle", false) && test_dom_.value("validation", false) &&
                             test_dom_.value("reverted", false) && test_dom_.value("footer_visible", false) &&
                             test_dom_.value("model_download_button", false) && test_dom_.value("model_download_status", false) &&
-                            test_dom_.value("model_download_waits_for_worker", false) &&
+                            test_dom_.value("model_download_waits_for_worker", false) && test_dom_.value("model_download_paths", false) &&
                             test_dom_.value("model_download_patch", false) && test_dom_.value("model_download_preserves_invalid_config", false);
                         for (const char* key : {"english_dictionary_path", "english_min_letters", "english_max_distance", "english_weight", "native_weight", "model_weight", "model_user_candidate_color", "dark_model_user_candidate_color", "english_candidate_color", "dark_english_candidate_color", "model_directory", "dictionary_path", "language_model_path", "prefer_unigram_single_syllable", "user_words_exact_only", "user_words_enabled", "user_weight", "anchor_candidates", "wait_for_model", "model_wait_timeout_ms", "page_size", "candidate_layout", "model_candidate_color", "user_candidate_color", "input_mode", "shuangpin_scheme", "model_enabled", "full_width", "full_width_digits", "full_width_symbols", "chinese_punctuation"})
                             valid = valid && test_dom_.at(key) == test_config_.at(key);
