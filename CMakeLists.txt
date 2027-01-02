@@ -72,7 +72,16 @@ else()
     target_link_options(EuphonyBroker PRIVATE "/MANIFESTINPUT:${utf8_manifest}")
     set_property(TARGET EuphonyBroker APPEND PROPERTY LINK_DEPENDS "${utf8_manifest}")
 
-    add_executable(EuphonySettings WIN32 src/settings/main.cpp src/settings/model_download.cpp src/euphony.rc)
+    set(catalog_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    if(CMAKE_CONFIGURATION_TYPES)
+        string(APPEND catalog_dir "/$<CONFIG>")
+    endif()
+    set(catalog "${catalog_dir}/data/dependencies.json")
+    add_custom_command(OUTPUT "${catalog}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${catalog_dir}/data"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.json" "${catalog}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.json" VERBATIM)
+    add_executable(EuphonySettings WIN32 src/settings/main.cpp src/settings/model_download.cpp src/euphony.rc "${catalog}")
     target_include_directories(EuphonySettings PRIVATE img)
     set_property(TARGET EuphonySettings APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/settings/settings.html")
     target_include_directories(EuphonySettings PRIVATE "${WEBVIEW2_SDK_DIR}/build/native/include")
@@ -80,16 +89,12 @@ else()
     add_custom_command(TARGET EuphonySettings POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/src/settings/settings.html" "$<TARGET_FILE_DIR:EuphonySettings>/settings.html"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WEBVIEW2_SDK_DIR}/build/native/x64/WebView2Loader.dll"
-        "$<TARGET_FILE_DIR:EuphonySettings>/WebView2Loader.dll"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:EuphonySettings>/data"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.json"
-        "$<TARGET_FILE_DIR:EuphonySettings>/data/dependencies.json")
+        "$<TARGET_FILE_DIR:EuphonySettings>/WebView2Loader.dll")
     add_custom_command(TARGET EuphonyBroker POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:phono::core>" "$<TARGET_FILE_DIR:EuphonyBroker>/phono_core.dll")
     add_custom_command(TARGET EuphonyBroker POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:EuphonyBroker>/data" COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/data/libime.tsv" "$<TARGET_FILE_DIR:EuphonyBroker>/data/libime.tsv"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.json" "$<TARGET_FILE_DIR:EuphonyBroker>/data/dependencies.json"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/data/english.tsv" "$<TARGET_FILE_DIR:EuphonyBroker>/data/english.tsv")
     add_custom_command(TARGET EuphonyBroker POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/data/zh_CN.lm" "$<TARGET_FILE_DIR:EuphonyBroker>/data/zh_CN.lm")
