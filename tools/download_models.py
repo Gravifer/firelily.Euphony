@@ -3,6 +3,7 @@
 import argparse
 import filecmp
 import hashlib
+from http.client import HTTPException
 import json
 from pathlib import Path
 import tempfile
@@ -25,22 +26,34 @@ def download_sources(lock, package):
         yield url, source.get("label", source["id"])
 
 
+class SourceError(RuntimeError):
+    """Only transport and archive integrity failures can benefit from a mirror."""
+
+
+def download_blocks(url):
+    try:
+        with urllib.request.urlopen(url, timeout=120) as source:
+            while block := source.read(1 << 20):
+                yield block
+    except (OSError, HTTPException, ValueError) as error:
+        raise SourceError(str(error)) from error
+
+
 def download_package(lock, package, archive):
     failures = []
     for url, source_label in download_sources(lock, package):
         archive.seek(0)
         archive.truncate()
         try:
-            with urllib.request.urlopen(url, timeout=120) as source:
-                while block := source.read(1 << 20):
-                    if archive.tell() + len(block) > package["size"]:
-                        raise ValueError("Oversized release fixture")
-                    archive.write(block)
+            for block in download_blocks(url):
+                if archive.tell() + len(block) > package["size"]:
+                    raise SourceError("Oversized release fixture")
+                archive.write(block)
             archive.seek(0)
             if hashlib.file_digest(archive, "sha256").hexdigest() != package["sha256"]:
-                raise ValueError("Release fixture checksum mismatch")
+                raise SourceError("Release fixture checksum mismatch")
             return
-        except Exception as error:
+        except SourceError as error:
             failures.append(f"{source_label}: {error}")
     raise RuntimeError("Unable to download the pinned model package from any source\n" + "\n".join(failures))
 

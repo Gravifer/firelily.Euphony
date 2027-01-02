@@ -62,6 +62,30 @@ class ModelCatalogTests(unittest.TestCase):
         urls = [request.args[0] for request in opened.call_args_list]
         self.assertEqual(urls, [url for url, _ in download_models.download_sources(lock, lock["packages"]["model"])])
 
+    def test_interrupted_or_corrupt_download_retries_from_scratch(self):
+        lock, data, _ = self.fixture()
+        interrupted = io.BytesIO()
+        with patch.object(interrupted, "read", side_effect=[b"partial", ConnectionResetError()]):
+            cases = {"interrupted": interrupted, "checksum": io.BytesIO(b"corrupt"), "oversized": io.BytesIO(data + b"!")}
+            for reason, first in cases.items():
+                with self.subTest(reason=reason), patch("urllib.request.urlopen", side_effect=[first, io.BytesIO(data)]):
+                    archive = io.BytesIO()
+                    download_models.download_package(lock, lock["packages"]["model"], archive)
+                    self.assertEqual(archive.getvalue(), data)
+
+    def test_local_archive_errors_do_not_retry_another_source(self):
+        lock, data, _ = self.fixture()
+        for operation in ("write", "seek", "file_digest"):
+            archive = io.BytesIO()
+            obj = hashlib if operation == "file_digest" else archive
+            # For seek, fail on the rewind after receiving the entire response.
+            error = OSError("disk error")
+            with self.subTest(operation=operation), patch("urllib.request.urlopen", return_value=io.BytesIO(data)) as opened:
+                with patch.object(obj, operation, side_effect=[0, error] if operation == "seek" else error), \
+                        self.assertRaisesRegex(OSError, "disk error"):
+                    download_models.download_package(lock, lock["packages"]["model"], archive)
+                opened.assert_called_once()
+
     def test_conflicting_second_package_preserves_user_files_and_publishes_nothing(self):
         lock, data, _ = self.fixture()
         lock["packages"]["base"] = lock["packages"]["model"]
