@@ -34,6 +34,20 @@ class VcpkgSelectionTests(unittest.TestCase):
                     patch.object(setup_module.shutil, "which", return_value="C:/path-vcpkg/vcpkg.exe"):
                 self.assertEqual(Path(setup_module.find_vcpkg()), configured)
 
+    def test_invalid_explicit_root_does_not_fall_back_to_path(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"VCPKG_ROOT": root}), \
+                patch.object(setup_module.shutil, "which") as which:
+            with self.assertRaisesRegex(SystemExit, "VCPKG_ROOT"):
+                setup_module.find_vcpkg()
+            which.assert_not_called()
+
+    def test_searches_path_when_root_is_unset(self):
+        executable = "C:/path-vcpkg/vcpkg.exe"
+        with patch.dict(os.environ), patch.object(setup_module.shutil, "which", return_value=executable) as which:
+            os.environ.pop("VCPKG_ROOT", None)
+            self.assertEqual(setup_module.find_vcpkg(), executable)
+            which.assert_called_once_with("vcpkg")
+
 
 if __name__ == "__main__":
     unittest.main()
