@@ -644,6 +644,8 @@ private:
             const scrollTop = document.querySelector('nav a.active').getAttribute('href') === '#input';
             const viewport = {width:innerWidth,height:innerHeight};
             const footer = document.querySelector('footer').getBoundingClientRect();
+        )JS"
+        LR"JS(
             const download = {model_directory:'C:/model',dictionary_directory:'C:/base'};
             const before = {model_enabled:true,page_size:5};
             const current = {config:{model_enabled:false,page_size:9}};
@@ -654,6 +656,11 @@ private:
                 !modelDownloadPatch(before,{config:{model_directory:'C:/other'}},download) &&
                 !modelDownloadPatch({model_directory:'C:/other'},current,download);
             const invalid = {config:{model_directory:'',engine:{dictionaries:[]}},status:{config_error:'Invalid configuration'}};
+            const requests = new Map(), bridge = {postMessage() {}};
+            postSettingsRequest(bridge, requests, {id:1, op:'download_models'});
+            postSettingsRequest(bridge, requests, {id:2, op:'get_config'});
+            const waitsForWorker = requests.get(1).timeout === null && requests.get(2).timeout !== null;
+            for (const request of requests.values()) { clearTimeout(request.timeout); request.resolve(); }
             return {ready:true,missing,reset_isolated:resetIsolated,reset_model:resetModel,reset_auto:resetAuto,reset_distance:resetDistance,reset_dictionary:resetDictionary,reset_count:resetButtons.length,scroll_forward:scrollForward,scroll_backward:scrollBackward,scroll_bottom:scrollBottom,scroll_top:scrollTop,sidebar_sticky:sidebarSticky,dark_theme:darkTheme,light_theme:lightTheme,system_theme:systemTheme,theme_reverted:themeReverted,control_count:document.querySelectorAll('[data-key]').length,
                 schemes:document.getElementById('shuangpin-scheme').options.length,
                 dirty_state:dirtyState,scheme_toggle:schemeToggle,validation,
@@ -695,6 +702,7 @@ private:
                 model_status:document.getElementById('model-status').textContent,
                 model_download_button:!!document.getElementById('model-download'),
                 model_download_patch:pathPatch,
+                model_download_waits_for_worker:waitsForWorker,
                 model_download_preserves_invalid_config:modelDownloadPatch(before,invalid,download) === null,
                 model_download_status:!!document.getElementById('model-download-status'),
                 dictionary_status:document.getElementById('dictionary-status').textContent,
@@ -730,6 +738,7 @@ private:
                             test_dom_.value("scheme_toggle", false) && test_dom_.value("validation", false) &&
                             test_dom_.value("reverted", false) && test_dom_.value("footer_visible", false) &&
                             test_dom_.value("model_download_button", false) && test_dom_.value("model_download_status", false) &&
+                            test_dom_.value("model_download_waits_for_worker", false) &&
                             test_dom_.value("model_download_patch", false) && test_dom_.value("model_download_preserves_invalid_config", false);
                         for (const char* key : {"english_dictionary_path", "english_min_letters", "english_max_distance", "english_weight", "native_weight", "model_weight", "model_user_candidate_color", "dark_model_user_candidate_color", "english_candidate_color", "dark_english_candidate_color", "model_directory", "dictionary_path", "language_model_path", "prefer_unigram_single_syllable", "user_words_exact_only", "user_words_enabled", "user_weight", "anchor_candidates", "wait_for_model", "model_wait_timeout_ms", "page_size", "candidate_layout", "model_candidate_color", "user_candidate_color", "input_mode", "shuangpin_scheme", "model_enabled", "full_width", "full_width_digits", "full_width_symbols", "chinese_punctuation"})
                             valid = valid && test_dom_.at(key) == test_config_.at(key);

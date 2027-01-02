@@ -384,13 +384,28 @@
     return patch;
   }
 
+  function postSettingsRequest(native, pending, message) {
+    const {id, op} = message;
+    return new Promise((resolve, reject) => {
+      // Only the worker can finish or cancel a download. Expiring it here would
+      // re-enable Save while the same worker is still busy downloading.
+      const timeout = op === 'download_models' ? null : setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('输入服务响应超时。请稍后重新载入；正在进行的资源加载可能仍会完成。'));
+      }, 30000);
+      pending.set(id, {op, resolve, timeout});
+      try { native.postMessage(message); }
+      catch (error) { clearTimeout(timeout); pending.delete(id); reject(error); }
+    });
+  }
+
   (() => {
     'use strict';
     const $ = id => document.getElementById(id);
     const controls = [...document.querySelectorAll('[data-key]')];
     const pending = new Map();
     const native = window.chrome && window.chrome.webview;
-    let serial = 0, saved = null, busy = false, dirty = false, downloadInProgress = false, factoryDefaults = null;
+    let serial = 0, saved = null, busy = false, dirty = false, factoryDefaults = null;
     const defaults = {
       model_directory:'', dictionary_path:'', language_model_path:'data/zh_CN.lm', input_mode:'pinyin',
       theme:'system', background_color:'#FAFBFF', dark_background_color:'#282828', dark_model_candidate_color:'#204532', dark_user_candidate_color:'#442D50', show_preedit:false, shuangpin_scheme:'xiaohe', page_size:5, candidate_layout:'vertical', model_candidate_color:'#DFF2E5', user_candidate_color:'#FBE4EC', model_enabled:true, use_surrounding:true,
@@ -556,16 +571,7 @@
     }
     function request(op, extra = {}) {
       if (!native) return Promise.reject(new Error('此页面需要在 Euphony 设置窗口中打开。'));
-      const id = ++serial;
-      const timeoutMs = op === 'download_models' ? 30 * 60 * 1000 : 30000;
-      return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error('输入服务响应超时。请稍后重新载入；正在进行的资源加载可能仍会完成。'));
-        }, timeoutMs);
-        pending.set(id, {resolve, reject, timeout});
-        native.postMessage({id, op, ...extra});
-      });
+      return postSettingsRequest(native, pending, {id:++serial, op, ...extra});
     }
     function setDownloadStatus(text, style = '') {
       $('model-download-status').textContent = text;
@@ -687,7 +693,6 @@
     $('model-download').addEventListener('click', async () => {
       if (dirty || busy || !saved) return;
       setBusy(true);
-      downloadInProgress = true;
       let completion = '';
       clearError();
       setDownloadStatus('正在准备推荐模型…');
@@ -716,7 +721,7 @@
       } catch (error) {
         setDownloadStatus(completion ? `${completion}，请重新载入设置以确认配置。` : '下载未完成。');
         showError(completion ? '无法确认模型配置' : '无法下载推荐模型', error.message);
-      } finally { downloadInProgress = false; setBusy(false); }
+      } finally { setBusy(false); }
     });
     $('reload-model').addEventListener('click', async () => {
       if (dirty || busy || !saved) return;
@@ -762,8 +767,10 @@
       const message = event.data;
       if (!message || typeof message !== 'object') return;
       if (message.op === 'error') { showError('设置请求出错', message.result && message.result.error); return; }
+      const waiting = pending.get(message.id);
+      if (!waiting) return;
       if (message.op === 'download_progress') {
-        if (!downloadInProgress) return;
+        if (waiting.op !== 'download_models') return;
         const progress = message.result || {};
         if (progress.phase === 'checking_extractor') setDownloadStatus('正在检查 Windows 对 ZIP/Zstandard 的解压支持…');
         else if (progress.phase === 'starting') setDownloadStatus('正在准备推荐模型…');
@@ -776,8 +783,7 @@
         else if (progress.phase === 'completed') setDownloadStatus('下载完成，正在应用配置…');
         return;
       }
-      const waiting = pending.get(message.id);
-      if (!waiting) return;
+      if (message.op !== waiting.op) return;
       clearTimeout(waiting.timeout); pending.delete(message.id); waiting.resolve(message.result || {ok:false, error:'输入服务响应无效。'});
     });
     updateTheme();
