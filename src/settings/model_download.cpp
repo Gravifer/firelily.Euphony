@@ -231,6 +231,8 @@ void read_manifest(const std::filesystem::path& directory, const std::string& ki
     validate_package(directory, manifest, kind, stop);
 }
 
+struct ArchiveWriteError : std::runtime_error { using std::runtime_error::runtime_error; };
+
 void download_file(const std::string& url, const std::filesystem::path& output, uint64_t expected_size,
     const std::string& expected_sha256, const std::string& package, const std::string& source,
     const euphony::ModelDownloadProgress& progress, const std::stop_token& stop) {
@@ -270,7 +272,7 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
         throw std::runtime_error("The model source returned HTTP " + std::to_string(status));
 
     std::ofstream output_stream(output, std::ios::binary | std::ios::trunc);
-    if (!output_stream) throw std::runtime_error("Cannot create the temporary model archive");
+    if (!output_stream) throw ArchiveWriteError("无法创建临时模型包，请检查目录权限和磁盘空间。");
     HashHandle hash;
     std::vector<char> buffer(1 << 20);
     uint64_t received = 0;
@@ -289,7 +291,7 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
             received += read;
             if (received > expected_size) throw std::runtime_error("The model source returned an oversized archive");
             output_stream.write(buffer.data(), read);
-            if (!output_stream) throw std::runtime_error("Cannot write the temporary model archive");
+            if (!output_stream) throw ArchiveWriteError("无法写入临时模型包，请检查磁盘空间。");
             hash.add(buffer.data(), read);
             available -= read;
             if (progress && (received - last_report >= (1u << 20) || received == expected_size)) {
@@ -300,6 +302,7 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
         }
     }
     output_stream.close();
+    if (!output_stream) throw ArchiveWriteError("无法完成写入临时模型包，请检查磁盘空间。");
     if (received != expected_size || hash.finish() != expected_sha256)
         throw std::runtime_error("The model archive failed its size or SHA-256 check");
 }
@@ -319,15 +322,17 @@ DownloadedPackage download_with_fallback(const json& lock, const json& package, 
         try {
             download_file(source_url(source, lock, package), partial, package.at("size").get<uint64_t>(),
                 package.at("sha256").get<std::string>(), package_id, label, progress, stop);
-            const auto archive = downloads / (package_id + ".zip");
-            std::filesystem::remove(archive, ignored);
-            std::filesystem::rename(partial, archive);
-            return {archive, label};
+        } catch (const ArchiveWriteError&) {
+            throw;
         } catch (const std::exception& error) {
             check_cancelled(stop);
             failures.push_back(label + ": " + error.what());
             std::filesystem::remove(partial, ignored);
+            continue;
         }
+        const auto archive = downloads / (package_id + ".zip");
+        std::filesystem::rename(partial, archive);
+        return {archive, label};
     }
     std::ostringstream message;
     message << "无法下载" << package_id << "包";
