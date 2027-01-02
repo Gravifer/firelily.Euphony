@@ -184,6 +184,7 @@ std::string source_url(const json& source, const json& lock, const json& package
     base = replace_all(std::move(base), "{repository}", lock.at("repository").get<std::string>());
     const auto revision = source.value("revision", lock.at("revision").get<std::string>());
     base = replace_all(std::move(base), "{revision}", revision);
+    while (!base.empty() && base.back() == '/') base.pop_back();
     return base + "/" + package.at("path").get<std::string>();
 }
 
@@ -244,13 +245,13 @@ void download_file(const std::string& url, const std::filesystem::path& output, 
     const std::wstring host(components.lpszHostName, components.dwHostNameLength);
     std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
     if (components.dwExtraInfoLength) path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
-    WinHandle session(WinHttpOpen(L"Euphony model setup/0.3.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    WinHandle session(WinHttpOpen(L"Euphony model setup/" EUPHONY_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session) throw std::runtime_error("Cannot initialize Windows HTTP");
     // Synchronous WinHTTP calls must finish before their handles can be closed.
     if (!WinHttpSetTimeouts(session.get(), 15000, 15000, 15000, 30000))
         throw std::runtime_error("Cannot set model download timeouts");
-    WinHandle connection(WinHttpConnect(session.get(), host.c_str(), components.nScheme == INTERNET_SCHEME_HTTPS ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0));
+    WinHandle connection(WinHttpConnect(session.get(), host.c_str(), components.nPort, 0));
     if (!connection) throw std::runtime_error("Cannot connect to the model source");
     const DWORD flags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     WinHandle request(WinHttpOpenRequest(connection.get(), L"GET", path.c_str(), nullptr,
