@@ -375,8 +375,9 @@
   </footer>
   <script>
   // Fill only paths that stayed empty while the download was in progress.
-  function modelDownloadPatch(before, current, download) {
-    if (before.model_directory || current.model_directory) return null;
+  function modelDownloadPatch(before, {config: current, status}, download) {
+    // On a load error the broker returns defaults. Only an explicit save may replace the file.
+    if (status?.config_error || before.model_directory || current.model_directory) return null;
     const patch = {model_directory:download.model_directory};
     if (!before.engine?.dictionaries?.length && !current.engine?.dictionaries?.length)
       patch.engine = {dictionaries:[download.dictionary_directory]};
@@ -698,8 +699,9 @@
         // Tray commands can change the broker configuration independently of this page.
         let latest = await request('get_config');
         if (!latest.ok || !latest.config) throw new Error(latest.error || '无法读取当前配置。');
-        const patch = modelDownloadPatch(saved, latest.config, result);
-        let outcome = '当前模型路径和词典配置保持不变';
+        const patch = modelDownloadPatch(saved, latest, result);
+        const configError = latest.status?.config_error;
+        let outcome = configError ? '配置文件有误，未自动修改设置。请修复配置后重试' : '当前模型路径和词典配置保持不变';
         if (patch) {
           latest = await request('set_config', {config:patch, reload_model:true});
           if (!latest.ok || !latest.config) throw new Error(latest.error || '无法确认配置是否已保存。');
@@ -708,8 +710,9 @@
         saved = clone(latest.config);
         loadForm(saved);
         showStatus(saved, latest.status || {});
-        setDownloadStatus(`${completion}${sources.length ? `（${sources.join('、')}）` : ''}。${outcome}。`, 'saved');
-        setState(outcome, 'saved');
+        const style = configError ? '' : 'saved';
+        setDownloadStatus(`${completion}${sources.length ? `（${sources.join('、')}）` : ''}。${outcome}。`, style);
+        setState(outcome, style);
       } catch (error) {
         setDownloadStatus(completion ? `${completion}，请重新载入设置以确认配置。` : '下载未完成。');
         showError(completion ? '无法确认模型配置' : '无法下载推荐模型', error.message);
