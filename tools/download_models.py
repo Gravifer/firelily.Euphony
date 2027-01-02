@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Fetch the pinned model and dictionary for release tests (Python 3.14+)."""
 import argparse
+import filecmp
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import tempfile
 import urllib.request
 import zipfile
@@ -25,35 +25,49 @@ def download_sources(lock, package):
         yield url, source.get("label", source["id"])
 
 
+def download_package(lock, package, archive):
+    failures = []
+    for url, source_label in download_sources(lock, package):
+        archive.seek(0)
+        archive.truncate()
+        try:
+            with urllib.request.urlopen(url, timeout=120) as source:
+                while block := source.read(1 << 20):
+                    if archive.tell() + len(block) > package["size"]:
+                        raise ValueError("Oversized release fixture")
+                    archive.write(block)
+            archive.seek(0)
+            if hashlib.file_digest(archive, "sha256").hexdigest() != package["sha256"]:
+                raise ValueError("Release fixture checksum mismatch")
+            return
+        except Exception as error:
+            failures.append(f"{source_label}: {error}")
+    raise RuntimeError("Unable to download the pinned model package from any source\n" + "\n".join(failures))
+
+
 def prepare(lock, target):
     if not hasattr(zipfile, "ZIP_ZSTANDARD"):
         raise SystemExit("ZIP/Zstd extraction requires Python 3.14+")
     target.mkdir(parents=True, exist_ok=True)
-    for directory, package in lock["packages"].items():
-        failures = []
-        for url, source_label in download_sources(lock, package):
-            try:
-                with tempfile.TemporaryFile(dir=target.parent) as archive:
-                    with urllib.request.urlopen(url, timeout=120) as source:
-                        while block := source.read(1 << 20):
-                            if archive.tell() + len(block) > package["size"]:
-                                raise ValueError("Oversized release fixture")
-                            archive.write(block)
-                    archive.seek(0)
-                    if hashlib.file_digest(archive, "sha256").hexdigest() != package["sha256"]:
-                        raise ValueError("Release fixture checksum mismatch")
-                    with tempfile.TemporaryDirectory(dir=target, prefix=f".{directory}-") as staging:
-                        with zipfile.ZipFile(archive) as z:
-                            z.extractall(staging)
-                        destination = target / directory
-                        if destination.exists():
-                            shutil.rmtree(destination)
-                        Path(staging).replace(destination)
-                break
-            except Exception as error:
-                failures.append(f"{source_label}: {error}")
-        else:
-            raise RuntimeError("Unable to download the pinned model package from any source\n" + "\n".join(failures))
+    with tempfile.TemporaryDirectory(dir=target, prefix=".fixtures-") as temporary:
+        pending = []
+        for directory, package in lock["packages"].items():
+            staged = Path(temporary) / directory
+            with tempfile.TemporaryFile(dir=temporary) as archive:
+                download_package(lock, package, archive)
+                with zipfile.ZipFile(archive) as z:
+                    z.extractall(staged)
+            destination = target / directory
+            if destination.exists():
+                # --output can point at a user's own model or dictionary. Never remove it.
+                for source in staged.rglob("*"):
+                    existing = destination / source.relative_to(staged)
+                    if source.is_file() and not (existing.is_file() and filecmp.cmp(source, existing, shallow=False)):
+                        raise FileExistsError(f"Refusing to overwrite {destination}. Choose a fresh --output directory.")
+            else:
+                pending.append((staged, destination))
+        for staged, destination in pending:
+            staged.rename(destination)
 
 
 if __name__ == "__main__":
